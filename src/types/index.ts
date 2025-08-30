@@ -264,3 +264,8 @@ export interface AdjustmentRequiredList {
   byTeacher: Map<string, AdjustmentRequiredItem>;
   byTimeSlot: Map<string, ScheduleConflict[]>;
 }
+
+export interface Group {
+  id: string;
+  name: string;
+}

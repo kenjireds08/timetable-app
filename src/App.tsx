@@ -26,6 +26,7 @@ import { TimetableGenerator } from './utils/timetableGenerator';
 import { AutoScheduleGenerator } from './utils/autoScheduleGenerator';
 import ConflictIndicator from './components/ConflictIndicator';
 import { ConflictExporter } from './utils/conflictExporter';
+import { generateTimetableWithAI, isOpenAIConfigured, type TimetableGenerationRequest } from './services/openaiService';
 import './App.css';
 
 type TabType = 'basic' | 'semester' | 'teachers' | 'subjects' | 'classrooms';
@@ -95,6 +96,10 @@ function App() {
     const saved = localStorage.getItem('basicSettings');
     return saved ? JSON.parse(saved).scheduleRequests || [] : [];
   });
+
+  // AI生成モードの状態
+  const [useAIGeneration, setUseAIGeneration] = useState(false);
+  const aiAvailable = isOpenAIConfigured();
 
   // バリデーションエラーを5秒後に自動的にクリア
   useEffect(() => {
@@ -176,32 +181,130 @@ function App() {
     setValidationError(null);
     
     try {
-      // 3秒間のローディング演出
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      
-      // 自動スケジュール生成器を初期化
-      const generator = new AutoScheduleGenerator(teachers, subjects, classrooms);
-      
-      // 競合を許容してスケジュールを生成
-      const result = generator.generateWithConflicts({
-        startDate,
-        endDate,
-        avoidMonday: mondayAvoid,
-        departments: ['ITソリューション', '地域観光デザイン'],
-        holidays: holidays, // 休日情報を追加
-        scheduleRequests: scheduleRequests // スケジュール調整要求を追加
-      });
-      
-      const generatedSchedules = result.schedule;
+      let generatedSchedules;
+      let conflictsData: ScheduleConflict[] = [];
+      let adjustmentListData: AdjustmentRequiredList | null = null;
+
+      if (useAIGeneration && aiAvailable) {
+        // AI生成モード
+        console.log('🤖 AI生成モードで時間割を作成中...');
+        
+        // 既存のスケジュールを取得（semesterDataから）
+        const existingSchedule: ScheduleEntry[] = [];
+        if (semesterData && semesterData.groups) {
+          Object.entries(semesterData.groups).forEach(([groupId, groupData]) => {
+            groupData.schedule.forEach((entry: any) => {
+              existingSchedule.push({
+                id: entry.id,
+                groupId: groupId,
+                subjectId: entry.subjectId,
+                teacherId: entry.teacherId,
+                classroomId: entry.classroomId,
+                timeSlot: {
+                  week: entry.timeSlot.week,
+                  day: entry.timeSlot.dayOfWeek as DayOfWeek,
+                  period: entry.timeSlot.period as TimeSlotPeriod
+                }
+              });
+            });
+          });
+        }
+
+        // AIリクエストの準備
+        const aiRequest: TimetableGenerationRequest = {
+          teachers,
+          subjects,
+          classrooms,
+          groups: [
+            { id: 'it-1', name: 'ITソリューション 1年' },
+            { id: 'it-2', name: 'ITソリューション 2年' },
+            { id: 'design-1', name: '地域観光デザイン 1年' },
+            { id: 'design-2', name: '地域観光デザイン 2年' }
+          ],
+          existingSchedule,
+          startDate,
+          endDate,
+          holidays
+        };
+
+        // OpenAI APIを呼び出し
+        const aiResponse = await generateTimetableWithAI(aiRequest);
+        
+        // AIレスポンスを既存の形式に変換
+        const scheduleMap = new Map<string, ScheduleEntry[]>();
+        aiResponse.schedule.forEach(entry => {
+          if (!scheduleMap.has(entry.groupId)) {
+            scheduleMap.set(entry.groupId, []);
+          }
+          scheduleMap.get(entry.groupId)!.push(entry);
+        });
+        
+        generatedSchedules = scheduleMap;
+        
+        // AIが検出した競合を変換
+        conflictsData = aiResponse.conflicts.map((conflict, index) => ({
+          id: `ai-conflict-${index}`,
+          type: conflict.type,
+          resourceId: conflict.resourceId,
+          resourceName: conflict.resourceName,
+          entries: conflict.conflictingEntries,
+          message: conflict.suggestedResolution || `${conflict.resourceName}で競合が発生しています`
+        }));
+        
+        // 調整リストを作成
+        if (aiResponse.suggestions.length > 0) {
+          const adjustmentItems = aiResponse.suggestions.map((suggestion, index) => ({
+            id: `ai-adjustment-${index}`,
+            priority: 'high' as const,
+            description: suggestion,
+            affectedTeachers: [],
+            affectedSubjects: [],
+            suggestedAction: suggestion
+          }));
+          
+          adjustmentListData = {
+            items: adjustmentItems,
+            totalConflicts: conflictsData.length,
+            byTeacher: new Map(),
+            byTimeSlot: new Map()
+          };
+        }
+        
+        console.log('✅ AI生成完了:', {
+          競合数: conflictsData.length,
+          提案数: aiResponse.suggestions.length
+        });
+      } else {
+        // 従来のルールベース生成
+        console.log('📊 ルールベース生成モードで時間割を作成中...');
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        
+        // 自動スケジュール生成器を初期化
+        const generator = new AutoScheduleGenerator(teachers, subjects, classrooms);
+        
+        // 競合を許容してスケジュールを生成
+        const result = generator.generateWithConflicts({
+          startDate,
+          endDate,
+          avoidMonday: mondayAvoid,
+          departments: ['ITソリューション', '地域観光デザイン'],
+          holidays: holidays,
+          scheduleRequests: scheduleRequests
+        });
+        
+        generatedSchedules = result.schedule;
+        conflictsData = result.conflicts;
+        adjustmentListData = result.adjustmentList;
+      }
       
       // 競合情報を保存
-      setConflicts(result.conflicts);
-      setAdjustmentList(result.adjustmentList);
+      setConflicts(conflictsData);
+      setAdjustmentList(adjustmentListData);
       
       // 競合がある場合は警告を表示
-      if (result.conflicts.length > 0) {
-        console.warn(`⚠️ ${result.conflicts.length}件の競合が検出されました`);
-        setValidationError(`${result.conflicts.length}件の競合が検出されました。要調整リストを確認してください。`);
+      if (conflictsData.length > 0) {
+        console.warn(`⚠️ ${conflictsData.length}件の競合が検出されました`);
+        setValidationError(`${conflictsData.length}件の競合が検出されました。要調整リストを確認してください。`);
       }
 
       // 生成されたデータを構築
@@ -401,6 +504,45 @@ function App() {
                   </span>
                 </div>
               </div>
+              {/* AI生成モードのトグル */}
+              {aiAvailable && (
+                <div className="ai-toggle-container" style={{ 
+                  marginBottom: '10px', 
+                  padding: '10px', 
+                  backgroundColor: '#f0f8ff',
+                  borderRadius: '8px',
+                  border: '1px solid #4a90e2'
+                }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={useAIGeneration}
+                      onChange={(e) => setUseAIGeneration(e.target.checked)}
+                      style={{ width: '20px', height: '20px' }}
+                    />
+                    <span style={{ fontWeight: 'bold' }}>
+                      🤖 AI生成モード
+                    </span>
+                    <span style={{ fontSize: '12px', color: '#666' }}>
+                      (OpenAI APIを使用して最適化)
+                    </span>
+                  </label>
+                </div>
+              )}
+              
+              {!aiAvailable && (
+                <div className="ai-info" style={{ 
+                  marginBottom: '10px', 
+                  padding: '10px', 
+                  backgroundColor: '#fff3cd',
+                  borderRadius: '8px',
+                  border: '1px solid #ffc107',
+                  fontSize: '14px'
+                }}>
+                  ⚠️ AI生成を使用するには、.env.localファイルにOpenAI APIキーを設定してください
+                </div>
+              )}
+              
               <button 
                 className={`btn-generate ${tabStatus.allComplete ? '' : 'disabled'}`}
                 onClick={handleGenerateTimetable}
@@ -408,7 +550,7 @@ function App() {
                 title={tabStatus.allComplete ? '時間割を生成' : 'すべてのタブを完成させてから生成してください'}
               >
                 <Play size={20} />
-                {isGenerating ? '生成中...' : '時間割を生成'}
+                {isGenerating ? (useAIGeneration ? 'AI生成中...' : '生成中...') : '時間割を生成'}
               </button>
               
               {schedule.length > 0 && (
