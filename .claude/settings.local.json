@@ -56,7 +56,8 @@
       "Read(/Users/kikuchikenji/Library/Application Support/CleanShot/media/media_p1A466TtBm/**)",
       "Read(/Users/kikuchikenji/Library/Application Support/CleanShot/media/media_hExE79CZDF/**)",
       "Read(/Users/kikuchikenji/Library/Application Support/CleanShot/media/media_fqCKyXJ1Q7/**)",
-      "Read(/var/folders/qx/6_t416w11yv492lx56z4lzr00000gn/T/TemporaryItems/NSIRD_screencaptureui_8a2iqs/**)"
+      "Read(/var/folders/qx/6_t416w11yv492lx56z4lzr00000gn/T/TemporaryItems/NSIRD_screencaptureui_8a2iqs/**)",
+      "Bash(git pull:*)"
     ],
     "deny": [],
     "ask": []
