@@ -57,7 +57,12 @@
       "Read(/Users/kikuchikenji/Library/Application Support/CleanShot/media/media_hExE79CZDF/**)",
       "Read(/Users/kikuchikenji/Library/Application Support/CleanShot/media/media_fqCKyXJ1Q7/**)",
       "Read(/var/folders/qx/6_t416w11yv492lx56z4lzr00000gn/T/TemporaryItems/NSIRD_screencaptureui_8a2iqs/**)",
-      "Bash(git pull:*)"
+      "Bash(git pull:*)",
+      "Read(/Users/kikuchikenji/Downloads/**)",
+      "Read(/var/folders/qx/6_t416w11yv492lx56z4lzr00000gn/T/TemporaryItems/NSIRD_screencaptureui_rFjTgk/**)",
+      "mcp__serena__insert_before_symbol",
+      "Read(/var/folders/qx/6_t416w11yv492lx56z4lzr00000gn/T/TemporaryItems/NSIRD_screencaptureui_7cZBqs/**)",
+      "Read(/Users/kikuchikenji/Obsidian/Projects/timetable-app/daily/**)"
     ],
     "deny": [],
     "ask": []

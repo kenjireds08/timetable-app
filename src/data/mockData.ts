@@ -6,6 +6,7 @@ export const mockTeachers: Teacher[] = [
     id: 't1',
     name: '鈴木 俊良',
     type: '常勤',
+    requireConfirmed: true,  // 固定スケジュール必須
     constraints: {
       confirmed: {
         days: ['水'],

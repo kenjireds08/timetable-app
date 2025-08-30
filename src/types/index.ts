@@ -214,3 +214,53 @@ export const TIME_PERIODS = {
 
 export const DAYS_OF_WEEK: DayOfWeek[] = ['月', '火', '水', '木', '金'];
 export const PERIODS: TimeSlotPeriod[] = ['1限', '2限', '3限', '4限'];
+
+// 競合検出システム用の型定義
+export type ConflictType = 'teacher' | 'classroom' | 'group';
+export type ConflictSeverity = 'high' | 'medium' | 'low';
+
+export interface ScheduleConflict {
+  id: string;
+  type: ConflictType;
+  week: number;
+  date: string;
+  dayOfWeek: string;
+  period: string;
+  conflicts: {
+    teacher?: {
+      id: string;
+      name: string;
+      subjects: string[];
+    }[];
+    classroom?: {
+      id: string;
+      name: string;
+      subjects: string[];
+    }[];
+    group?: {
+      id: string;
+      name: string;
+      subjects: string[];
+    }[];
+  };
+  severity: ConflictSeverity;
+  message: string;
+  suggestions?: string[];
+}
+
+export interface AdjustmentRequiredItem {
+  teacherId: string;
+  teacherName: string;
+  conflicts: ScheduleConflict[];
+  totalConflicts: number;
+  highSeverityCount: number;
+  mediumSeverityCount: number;
+  lowSeverityCount: number;
+}
+
+export interface AdjustmentRequiredList {
+  items: AdjustmentRequiredItem[];
+  totalConflicts: number;
+  byTeacher: Map<string, AdjustmentRequiredItem>;
+  byTimeSlot: Map<string, ScheduleConflict[]>;
+}

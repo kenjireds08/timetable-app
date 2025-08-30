@@ -6,7 +6,7 @@
 ## 📋 前提条件
 1. **プロジェクトパス**: `/Users/kikuchikenji/claude-code-projects/timetable-app/`
 2. **作業ブランチ**: `conflict-detection`
-3. **教師制約データ**: `/docs/TEACHERS_MASTER_2025H2.md`に全教師の必須要望が記載
+3. **教師制約データ**: `/docs/019_TEACHERS_MASTER_2025H2_FROM_CSV.md`に全教師の必須要望が記載
 4. **開発サーバー**: `npm run dev`で起動済み（http://localhost:5173）
 
 ## 🔄 実装方針
@@ -342,7 +342,7 @@ const SemesterTimetable = () => {
 3. 日本語での説明文追加
 
 ### Step 5: テスト
-1. TEACHERS_MASTER_2025H2.mdの全教師を入力
+1. teachers_formatted_2025H2.mdの全教師を入力
 2. 競合が正しく検出されるか確認
 3. Excel出力が適切か確認
 4. UI表示が分かりやすいか確認

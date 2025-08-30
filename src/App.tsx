@@ -17,11 +17,15 @@ import type {
   ScheduleEntry, 
   DayOfWeek, 
   TimeSlotPeriod,
-  ScheduleRequest
+  ScheduleRequest,
+  ScheduleConflict,
+  AdjustmentRequiredList
 } from './types';
 import { mockTeachers, mockSubjects, mockClassrooms } from './data/mockData';
 import { TimetableGenerator } from './utils/timetableGenerator';
 import { AutoScheduleGenerator } from './utils/autoScheduleGenerator';
+import ConflictIndicator from './components/ConflictIndicator';
+import { ConflictExporter } from './utils/conflictExporter';
 import './App.css';
 
 type TabType = 'basic' | 'semester' | 'teachers' | 'subjects' | 'classrooms';
@@ -59,6 +63,8 @@ function App() {
   const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<ScheduleConflict[]>([]);
+  const [adjustmentList, setAdjustmentList] = useState<AdjustmentRequiredList | null>(null);
   
   // 基本設定の状態（LocalStorageから復元）
   const [semesterTitle, setSemesterTitle] = useState(() => {
@@ -176,8 +182,8 @@ function App() {
       // 自動スケジュール生成器を初期化
       const generator = new AutoScheduleGenerator(teachers, subjects, classrooms);
       
-      // スケジュールを生成
-      const generatedSchedules = generator.generateSchedule({
+      // 競合を許容してスケジュールを生成
+      const result = generator.generateWithConflicts({
         startDate,
         endDate,
         avoidMonday: mondayAvoid,
@@ -185,6 +191,18 @@ function App() {
         holidays: holidays, // 休日情報を追加
         scheduleRequests: scheduleRequests // スケジュール調整要求を追加
       });
+      
+      const generatedSchedules = result.schedule;
+      
+      // 競合情報を保存
+      setConflicts(result.conflicts);
+      setAdjustmentList(result.adjustmentList);
+      
+      // 競合がある場合は警告を表示
+      if (result.conflicts.length > 0) {
+        console.warn(`⚠️ ${result.conflicts.length}件の競合が検出されました`);
+        setValidationError(`${result.conflicts.length}件の競合が検出されました。要調整リストを確認してください。`);
+      }
 
       // 生成されたデータを構築
       const weeks = Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24 * 7));
@@ -455,16 +473,66 @@ function App() {
         <main className="app-main">
 
           {activeTab === 'semester' && (
-            <SemesterTimetable
-              teachers={teachers}
-              subjects={subjects}
-              classrooms={classrooms}
-              onValidationError={setValidationError}
-              semesterTitle={semesterTitle}
-              startDate={startDate}
-              endDate={endDate}
-              holidays={holidays}
-            />
+            <>
+              {conflicts.length > 0 && (
+                <ConflictIndicator 
+                  conflicts={conflicts}
+                  onResolve={(conflictId) => {
+                    setConflicts(prev => prev.filter(c => c.id !== conflictId));
+                  }}
+                />
+              )}
+              <SemesterTimetable
+                teachers={teachers}
+                subjects={subjects}
+                classrooms={classrooms}
+                onValidationError={setValidationError}
+                semesterTitle={semesterTitle}
+                startDate={startDate}
+                endDate={endDate}
+                holidays={holidays}
+                conflicts={conflicts}
+                adjustmentList={adjustmentList}
+              />
+              {conflicts.length > 0 && (
+                <div style={{ margin: '16px', textAlign: 'center' }}>
+                  <button
+                    className="export-conflict-btn"
+                    onClick={() => {
+                      const semesterData = localStorage.getItem('semesterTimetable');
+                      if (semesterData && adjustmentList) {
+                        const data = JSON.parse(semesterData);
+                        const scheduleMap = new Map();
+                        Object.entries(data.groups).forEach(([groupId, groupData]: any) => {
+                          scheduleMap.set(groupId, groupData.schedule || []);
+                        });
+                        ConflictExporter.exportConflictReport(
+                          scheduleMap,
+                          conflicts,
+                          adjustmentList,
+                          `競合レポート_${new Date().toISOString().slice(0, 10)}.xlsx`
+                        );
+                      }
+                    }}
+                    style={{
+                      padding: '12px 24px',
+                      backgroundColor: '#ef4444',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontSize: '14px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}
+                  >
+                    📊 競合レポートをExcel出力
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
           {activeTab === 'teachers' && (

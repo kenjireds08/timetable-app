@@ -1,7 +1,9 @@
-import type { Teacher, Subject, Classroom, ScheduleRequest } from '../types';
+import type { Teacher, Subject, Classroom, ScheduleRequest, ScheduleConflict } from '../types';
 import { PriorityScheduler } from './priorityScheduler';
+import { ConflictDetector } from './conflictDetector';
+import { AdjustmentListGenerator } from './adjustmentListGenerator';
 
-interface GeneratedEntry {
+export interface GeneratedEntry {
   id: string;
   timeSlot: {
     week: number;
@@ -15,6 +17,8 @@ interface GeneratedEntry {
   teacherName: string;
   classroomId: string;
   classroomName: string;
+  isConflict?: boolean;
+  conflictReason?: string;
 }
 
 interface GenerationOptions {
@@ -35,6 +39,9 @@ export class AutoScheduleGenerator {
   private classroomSchedule: Map<string, Set<string>>;
   private holidays: string[]; // 休日配列
   private scheduleRequests: ScheduleRequest[]; // スケジュール調整要求
+  private conflictDetector: ConflictDetector; // 競合検出器
+  private adjustmentGenerator: AdjustmentListGenerator; // 要調整リスト生成器
+  private allowConflicts: boolean = false; // 競合を許容するかどうか
 
   constructor(teachers: Teacher[], subjects: Subject[], classrooms: Classroom[]) {
     this.teachers = teachers;
@@ -45,6 +52,44 @@ export class AutoScheduleGenerator {
     this.classroomSchedule = new Map();
     this.holidays = []; // 初期化
     this.scheduleRequests = []; // 初期化
+    this.conflictDetector = new ConflictDetector(teachers, subjects, classrooms);
+    this.adjustmentGenerator = new AdjustmentListGenerator();
+  }
+
+  /**
+   * 競合を許容してスケジュールを生成（新メソッド）
+   */
+  generateWithConflicts(options: GenerationOptions): {
+    schedule: Map<string, GeneratedEntry[]>;
+    conflicts: ScheduleConflict[];
+    adjustmentList: ReturnType<AdjustmentListGenerator['generateList']>;
+  } {
+    // 競合許容モードを有効化
+    this.allowConflicts = true;
+    
+    // 通常のスケジュール生成
+    const schedule = this.generateSchedule(options);
+    
+    // 競合検出
+    const conflicts = this.conflictDetector.detectAllConflicts(schedule);
+    
+    // 競合箇所にマークを付ける
+    this.conflictDetector.markConflictEntries(schedule, conflicts);
+    
+    // 要調整リストを生成
+    const adjustmentList = this.adjustmentGenerator.generateList(conflicts);
+    
+    // 調整リストの詳細をコンソールに出力
+    console.log('\n' + this.adjustmentGenerator.formatForDisplay(adjustmentList));
+    
+    // 競合許容モードを無効化
+    this.allowConflicts = false;
+    
+    return {
+      schedule,
+      conflicts,
+      adjustmentList
+    };
   }
 
   generateSchedule(options: GenerationOptions): Map<string, GeneratedEntry[]> {
@@ -63,7 +108,7 @@ export class AutoScheduleGenerator {
     this.teacherSchedule = new Map();
     this.classroomSchedule = new Map();
     this.usedSlots = new Set(); // 全グループ共通のスロット管理
-    console.log('🏁 時間割生成開始 - 優先度ベース版');
+    console.log('🏁 時間割生成開始 - コンビ授業のみ版');
     
     // 教師を制約の厳しさでソート
     const sortedTeachers = PriorityScheduler.sortTeachersByPriority(this.teachers);
@@ -94,32 +139,33 @@ export class AutoScheduleGenerator {
       schedule.set(group.id, []);
     }
 
-    // Phase 0: 固定スケジュールの事前配置（鈴木先生など）
-    console.log('\n🎯 Phase 0: 固定スケジュール教師の事前配置');
-    this.placeFixedSchedules(fixedTeachers, groups, options, schedule);
+    // Phase 0: 固定スケジュールの事前配置（鈴木先生など）- 一時的に無効
+    // console.log('\n🎯 Phase 0: 固定スケジュール教師の事前配置');
+    // this.placeFixedSchedules(fixedTeachers, groups, options, schedule);
 
-    // Phase 1: 全学年（合同）科目の配置
-    console.log('\n🎯 Phase 1: 全学年（合同）科目の配置開始');
-    this.placeJointSubjectsForAllGrades(groups, weeks, options, schedule);
-    
-    // Phase 2: 共通科目の同学年間での同時配置
-    console.log('\n🎯 Phase 2: 共通科目の同学年合同授業配置開始');
-    this.placeCommonSubjectsSynchronized(groups, weeks, options, schedule);
-    
-    // Phase 2.5: コンビ授業のペア同時配置（新規追加）
-    console.log('\n🎯 Phase 2.5: コンビ授業のペア同時配置開始');
+    // Phase 1: コンビ授業のペア同時配置（最初に配置して1週目から入るようにする）
+    console.log('\n🎯 Phase 1: コンビ授業のペア同時配置開始');
     this.placeComboPairs(groups, weeks, options, schedule);
     
-    // Phase 3: 各グループの専門科目配置
-    console.log('\n🎯 Phase 3: 専門科目の個別配置開始');
-    for (const group of groups) {
-      console.log(`\n📚 ${group.name}の専門科目配置開始`);
-      const currentSchedule = schedule.get(group.id) || [];
-      const updatedSchedule = this.generateGroupScheduleSpecialized(group, weeks, options, currentSchedule);
-      schedule.set(group.id, updatedSchedule);
-      console.log(`✅ ${group.name}完了: ${updatedSchedule.length}コマ配置`);
-    }
+    // Phase 2: 全学年（合同）科目の配置 - 一時的に無効
+    // console.log('\n🎯 Phase 2: 全学年（合同）科目の配置開始');
+    // this.placeJointSubjectsForAllGrades(groups, weeks, options, schedule);
+    
+    // Phase 3: 共通科目の同学年間での同時配置 - 一時的に無効
+    // console.log('\n🎯 Phase 3: 共通科目の同学年合同授業配置開始');
+    // this.placeCommonSubjectsSynchronized(groups, weeks, options, schedule);
+    
+    // Phase 4: 各グループの専門科目配置 - 一時的に無効
+    // console.log('\n🎯 Phase 4: 専門科目の個別配置開始');
+    // for (const group of groups) {
+    //   console.log(`\n📚 ${group.name}の専門科目配置開始`);
+    //   const currentSchedule = schedule.get(group.id) || [];
+    //   const updatedSchedule = this.generateGroupScheduleSpecialized(group, weeks, options, currentSchedule);
+    //   schedule.set(group.id, updatedSchedule);
+    //   console.log(`✅ ${group.name}完了: ${updatedSchedule.length}コマ配置`);
+    // }
 
+    console.log('\n✨ コンビ授業の配置が完了しました');
     return schedule;
   }
 
@@ -253,6 +299,20 @@ export class AutoScheduleGenerator {
           for (const period of periods) {
             if (weeklyPlaced >= targetSessionsThisWeek) break;
             
+            // 休日チェック
+            const date = this.calculateDate(options.startDate, week, day);
+            if (this.isHoliday(date)) {
+              console.log(`⏩ 第${week}週 ${day}曜は休日のためスキップ`);
+              continue;
+            }
+            
+            // スケジュール調整要求による除外チェック
+            const excludedCheck = this.isExcludedSlot(week, day, period);
+            if (excludedCheck.excluded) {
+              console.log(`🚫 Phase 2: 除外により配置不可 - 第${week}週 ${day}曜${period} - 理由: ${excludedCheck.reason}`);
+              continue;
+            }
+            
             // 固定スケジュールとの競合チェック
             const fixedTeachers = PriorityScheduler.getFixedScheduleTeachers(this.teachers);
             if (PriorityScheduler.isSlotConflictWithFixed(week, day, period, fixedTeachers)) {
@@ -263,9 +323,47 @@ export class AutoScheduleGenerator {
             const canPlaceAll = this.canPlaceForAllGroups(groups, week, day, period, options.startDate);
             if (!canPlaceAll) continue;
             
-            // 教師チェック
-            const teacher = this.getAvailableTeacher(subject, week, day, period);
-            if (!teacher) continue;
+            // 教師チェック（全ての教師が利用可能か確認）
+            let allTeachersAvailable = true;
+            const availableTeachers: Teacher[] = [];
+            
+            for (const teacherId of subject.teacherIds) {
+              const teacher = this.teachers.find(t => t.id === teacherId);
+              if (!teacher) {
+                allTeachersAvailable = false;
+                break;
+              }
+              
+              const slotKey = `${week}-${day}-${period}`;
+              const teacherSched = this.teacherSchedule.get(teacherId) || new Set();
+              
+              // 教師が既に別の授業を持っている場合
+              if (teacherSched.has(slotKey)) {
+                allTeachersAvailable = false;
+                break;
+              }
+              
+              // 教師の制約をチェック（全ての教師の制約を満たす必要がある）
+              if (this.allowConflicts) {
+                if (!this.checkCriticalConstraints(teacher, day, period, week)) {
+                  allTeachersAvailable = false;
+                  console.log(`❌ ${teacher.name}先生の重要制約により${day}曜${period}は不可`);
+                  break;
+                }
+              } else {
+                if (!this.checkTeacherConstraints(teacher, day, period, week)) {
+                  allTeachersAvailable = false;
+                  break;
+                }
+              }
+              
+              availableTeachers.push(teacher);
+            }
+            
+            if (!allTeachersAvailable || availableTeachers.length === 0) continue;
+            
+            // 主担当教師を選択（最初の教師）
+            const teacher = availableTeachers[0];
             
             // 教室チェック（合同授業用の大教室）
             const classroom = this.getAvailableClassroomForJoint(subject, week, day, period);
@@ -296,7 +394,12 @@ export class AutoScheduleGenerator {
             
             // スロットを全グループで使用中にマーク
             this.markSlotUsedForAllGroups(groups, week, day, period);
-            this.addToTeacherSchedule(teacher.id, week, day, period);
+            
+            // 全ての教師のスケジュールに追加（共同授業の場合）
+            for (const teacherId of subject.teacherIds) {
+              this.addToTeacherSchedule(teacherId, week, day, period);
+            }
+            
             this.addToClassroomSchedule(classroom.id, week, day, period);
             
             weeklyPlaced++;
@@ -349,186 +452,122 @@ export class AutoScheduleGenerator {
       const weeklyDistribution = this.calculateWeeklyDistribution(totalSessions, weeks, 2);
       let placedSessions = 0;
       
-      // 木曜1,2限を優先的に配置
-      const prioritySlots = [
-        { day: '木', period: '1限' },
-        { day: '木', period: '2限' }
-      ];
+      // コンビ授業は木曜1,2限に固定
+      // Essential English I / ビジネス日本語 I → 木曜1限（1年生）
+      // Essential English II / ビジネス日本語 II → 木曜2限（2年生）
+      let fixedPeriod = '';
+      if (grade === '1年') {
+        fixedPeriod = '1限';
+      } else if (grade === '2年') {
+        fixedPeriod = '2限';
+      }
       
+      // 毎週木曜の固定時限に配置
       for (let week = 1; week <= weeks && placedSessions < totalSessions; week++) {
-        const targetSessionsThisWeek = weeklyDistribution[week - 1] || 0;
-        if (targetSessionsThisWeek === 0) continue;
+        const day = '木';
+        const period = fixedPeriod;
         
-        let weeklyPlaced = 0;
-        
-        // 優先スロットから試す
-        for (const slot of prioritySlots) {
-          if (weeklyPlaced >= targetSessionsThisWeek) break;
-          
-          const { day, period } = slot;
-          
-          // 両方の教師が利用可能かチェック
-          const teacherA = this.getAvailableTeacher(subjectA, week, day, period);
-          const teacherB = this.getAvailableTeacher(subjectB, week, day, period);
-          
-          if (!teacherA || !teacherB) continue;
-          
-          // 2つの異なる教室が利用可能かチェック
-          const classroomA = this.getAvailableClassroom(subjectA, week, day, period);
-          if (!classroomA) continue;
-          
-          const classroomB = this.classrooms.find(c => {
-            if (c.id === classroomA.id) return false;
-            if (!subjectB.availableClassroomIds.includes(c.id)) return false;
-            const slotKey = `${week}-${day}-${period}`;
-            const roomSchedule = this.classroomSchedule.get(c.id) || new Set();
-            return !roomSchedule.has(slotKey);
-          });
-          
-          if (!classroomB) continue;
-          
-          // 対象グループが利用可能かチェック
-          const canPlace = this.canPlaceForSpecificGroups(targetGroups, week, day, period, options.startDate);
-          if (!canPlace) continue;
-          
-          // 各グループに両方の科目を同時配置（学生が選択可能）
-          for (const group of targetGroups) {
-            const entryA: GeneratedEntry = {
-              id: `${group.id}-${subjectA.id}-${week}-${day}-${period}`,
-              timeSlot: {
-                week,
-                date: this.calculateDate(options.startDate, week, day),
-                dayOfWeek: day,
-                period
-              },
-              subjectId: subjectA.id,
-              subjectName: `${subjectA.name} [コンビA]`,
-              teacherId: teacherA.id,
-              teacherName: teacherA.name,
-              classroomId: classroomA.id,
-              classroomName: classroomA.name
-            };
-            
-            const entryB: GeneratedEntry = {
-              id: `${group.id}-${subjectB.id}-${week}-${day}-${period}`,
-              timeSlot: {
-                week,
-                date: this.calculateDate(options.startDate, week, day),
-                dayOfWeek: day,
-                period
-              },
-              subjectId: subjectB.id,
-              subjectName: `${subjectB.name} [コンビB]`,
-              teacherId: teacherB.id,
-              teacherName: teacherB.name,
-              classroomId: classroomB.id,
-              classroomName: classroomB.name
-            };
-            
-            const groupSchedule = schedule.get(group.id) || [];
-            groupSchedule.push(entryA);
-            groupSchedule.push(entryB);
-            schedule.set(group.id, groupSchedule);
-          }
-          
-          // リソースを使用済みにマーク
-          this.markSlotUsedForSpecificGroups(targetGroups, week, day, period);
-          this.addToTeacherSchedule(teacherA.id, week, day, period);
-          this.addToTeacherSchedule(teacherB.id, week, day, period);
-          this.addToClassroomSchedule(classroomA.id, week, day, period);
-          this.addToClassroomSchedule(classroomB.id, week, day, period);
-          
-          weeklyPlaced++;
-          placedSessions++;
-          
-          console.log(`✅ 第${week}週 ${day}曜${period}: ${subjectA.name} & ${subjectB.name} 同時配置成功`);
+        // 休日チェック
+        const date = this.calculateDate(options.startDate, week, day);
+        if (this.isHoliday(date)) {
+          console.log(`⏩ 第${week}週 ${day}曜は休日のためスキップ`);
+          continue;
         }
         
-        // 優先スロットで不足の場合、他の時限も試す
-        if (weeklyPlaced < targetSessionsThisWeek) {
-          const otherDays = ['火', '水', '金', '月'];
-          const otherPeriods = ['1限', '2限', '3限', '4限'];
-          
-          for (const day of otherDays) {
-            if (weeklyPlaced >= targetSessionsThisWeek) break;
-            
-            for (const period of otherPeriods) {
-              if (weeklyPlaced >= targetSessionsThisWeek) break;
-              
-              // 同様の配置ロジック（省略のため詳細は上記と同じ）
-              const teacherA = this.getAvailableTeacher(subjectA, week, day, period);
-              const teacherB = this.getAvailableTeacher(subjectB, week, day, period);
-              
-              if (!teacherA || !teacherB) continue;
-              
-              const classroomA = this.getAvailableClassroom(subjectA, week, day, period);
-              if (!classroomA) continue;
-              
-              const classroomB = this.classrooms.find(c => {
-                if (c.id === classroomA.id) return false;
-                if (!subjectB.availableClassroomIds.includes(c.id)) return false;
-                const slotKey = `${week}-${day}-${period}`;
-                const roomSchedule = this.classroomSchedule.get(c.id) || new Set();
-                return !roomSchedule.has(slotKey);
-              });
-              
-              if (!classroomB) continue;
-              
-              const canPlace = this.canPlaceForSpecificGroups(targetGroups, week, day, period, options.startDate);
-              if (!canPlace) continue;
-              
-              for (const group of targetGroups) {
-                const entryA: GeneratedEntry = {
-                  id: `${group.id}-${subjectA.id}-${week}-${day}-${period}`,
-                  timeSlot: {
-                    week,
-                    date: this.calculateDate(options.startDate, week, day),
-                    dayOfWeek: day,
-                    period
-                  },
-                  subjectId: subjectA.id,
-                  subjectName: `${subjectA.name} [コンビA]`,
-                  teacherId: teacherA.id,
-                  teacherName: teacherA.name,
-                  classroomId: classroomA.id,
-                  classroomName: classroomA.name
-                };
-                
-                const entryB: GeneratedEntry = {
-                  id: `${group.id}-${subjectB.id}-${week}-${day}-${period}`,
-                  timeSlot: {
-                    week,
-                    date: this.calculateDate(options.startDate, week, day),
-                    dayOfWeek: day,
-                    period
-                  },
-                  subjectId: subjectB.id,
-                  subjectName: `${subjectB.name} [コンビB]`,
-                  teacherId: teacherB.id,
-                  teacherName: teacherB.name,
-                  classroomId: classroomB.id,
-                  classroomName: classroomB.name
-                };
-                
-                const groupSchedule = schedule.get(group.id) || [];
-                groupSchedule.push(entryA);
-                groupSchedule.push(entryB);
-                schedule.set(group.id, groupSchedule);
-              }
-              
-              this.markSlotUsedForSpecificGroups(targetGroups, week, day, period);
-              this.addToTeacherSchedule(teacherA.id, week, day, period);
-              this.addToTeacherSchedule(teacherB.id, week, day, period);
-              this.addToClassroomSchedule(classroomA.id, week, day, period);
-              this.addToClassroomSchedule(classroomB.id, week, day, period);
-              
-              weeklyPlaced++;
-              placedSessions++;
-              
-              console.log(`✅ 第${week}週 ${day}曜${period}: ${subjectA.name} & ${subjectB.name} 同時配置成功`);
-            }
-          }
+        // スケジュール調整要求による除外チェック
+        const excludedCheck = this.isExcludedSlot(week, day, period);
+        if (excludedCheck.excluded) {
+          console.log(`⏩ 第${week}週 ${day}曜${period}は除外指定: ${excludedCheck.reason}`);
+          continue;
         }
+          
+        // 両方の教師が利用可能かチェック
+        const teacherA = this.getAvailableTeacher(subjectA, week, day, period);
+        const teacherB = this.getAvailableTeacher(subjectB, week, day, period);
+        
+        if (!teacherA || !teacherB) {
+          console.warn(`⚠️ 第${week}週: 教師が利用不可のためスキップ`);
+          continue;
+        }
+        
+        // 2つの異なる教室が利用可能かチェック
+        const classroomA = this.getAvailableClassroom(subjectA, week, day, period);
+        if (!classroomA) {
+          console.warn(`⚠️ 第${week}週: 教室Aが利用不可のためスキップ`);
+          continue;
+        }
+        
+        const classroomB = this.classrooms.find(c => {
+          if (c.id === classroomA.id) return false;
+          if (subjectB.availableClassroomIds.length > 0 && 
+              !subjectB.availableClassroomIds.includes(c.id)) return false;
+          const slotKey = `${week}-${day}-${period}`;
+          const roomSchedule = this.classroomSchedule.get(c.id) || new Set();
+          return !roomSchedule.has(slotKey);
+        });
+        
+        if (!classroomB) {
+          console.warn(`⚠️ 第${week}週: 教室Bが利用不可のためスキップ`);
+          continue;
+        }
+        
+        // 対象グループが利用可能かチェック
+        const canPlace = this.canPlaceForSpecificGroups(targetGroups, week, day, period, options.startDate);
+        if (!canPlace) {
+          console.warn(`⚠️ 第${week}週: グループのスロットが既に使用中のためスキップ`);
+          continue;
+        }
+          
+        // 各グループに両方の科目を同時配置（学生が選択可能）
+        for (const group of targetGroups) {
+          const entryA: GeneratedEntry = {
+            id: `${group.id}-${subjectA.id}-${week}-${day}-${period}`,
+            timeSlot: {
+              week,
+              date,
+              dayOfWeek: day,
+              period
+            },
+            subjectId: subjectA.id,
+            subjectName: `${subjectA.name} [コンビ]`,
+            teacherId: teacherA.id,
+            teacherName: teacherA.name,
+            classroomId: classroomA.id,
+            classroomName: classroomA.name
+          };
+          
+          const entryB: GeneratedEntry = {
+            id: `${group.id}-${subjectB.id}-${week}-${day}-${period}`,
+            timeSlot: {
+              week,
+              date,
+              dayOfWeek: day,
+              period
+            },
+            subjectId: subjectB.id,
+            subjectName: `${subjectB.name} [コンビ]`,
+            teacherId: teacherB.id,
+            teacherName: teacherB.name,
+            classroomId: classroomB.id,
+            classroomName: classroomB.name
+          };
+          
+          const groupSchedule = schedule.get(group.id) || [];
+          groupSchedule.push(entryA);
+          groupSchedule.push(entryB);
+          schedule.set(group.id, groupSchedule);
+        }
+        
+        // リソースを使用済みにマーク
+        this.markSlotUsedForSpecificGroups(targetGroups, week, day, period);
+        this.addToTeacherSchedule(teacherA.id, week, day, period);
+        this.addToTeacherSchedule(teacherB.id, week, day, period);
+        this.addToClassroomSchedule(classroomA.id, week, day, period);
+        this.addToClassroomSchedule(classroomB.id, week, day, period);
+        
+        placedSessions++;
+        
+        console.log(`✅ 第${week}週 ${day}曜${period}: ${subjectA.name} & ${subjectB.name} 同時配置成功`);
       }
       
       console.log(`📊 ${subjectA.name} & ${subjectB.name}: ${placedSessions}/${totalSessions}コマ配置完了`);
@@ -571,9 +610,9 @@ export class AutoScheduleGenerator {
           continue;
         }
         
-        // コンビ授業の場合はPhase 2.5で処理するためスキップ
+        // コンビ授業の場合はPhase 1で処理するためスキップ
         if (subject.lessonType === 'コンビ授業' || subject.comboPairId) {
-          console.log(`⏩ ${subject.name}はPhase 2.5（コンビ授業専用フェーズ）で処理`);
+          console.log(`⏩ ${subject.name}はPhase 1（コンビ授業専用フェーズ）で処理`);
           continue;
         }
         
@@ -607,6 +646,20 @@ export class AutoScheduleGenerator {
             
             for (const period of periods) {
               if (weeklyPlaced >= targetSessionsThisWeek) break;
+              
+              // 休日チェック
+              const date = this.calculateDate(options.startDate, week, day);
+              if (this.isHoliday(date)) {
+                console.log(`⏩ 第${week}週 ${day}曜は休日のためスキップ`);
+                continue;
+              }
+              
+              // スケジュール調整要求による除外チェック
+              const excludedCheck = this.isExcludedSlot(week, day, period);
+              if (excludedCheck.excluded) {
+                console.log(`🚫 Phase 3: 除外により配置不可 - 第${week}週 ${day}曜${period} - 理由: ${excludedCheck.reason}`);
+                continue;
+              }
               
               // 固定スケジュールとの競合チェック
               const fixedTeachers = PriorityScheduler.getFixedScheduleTeachers(this.teachers);
@@ -748,6 +801,13 @@ export class AutoScheduleGenerator {
             const date = this.calculateDate(options.startDate, week, day);
             if (this.isHoliday(date)) continue;
             
+            // スケジュール調整要求による除外チェック
+            const excludedCheck = this.isExcludedSlot(week, day, period);
+            if (excludedCheck.excluded) {
+              console.log(`⏩ 第${week}週 ${day}曜${period}は除外指定: ${excludedCheck.reason}`);
+              continue;
+            }
+            
             // 教師チェック
             const teacher = this.getAvailableTeacher(subject, week, day, period);
             if (!teacher) continue;
@@ -798,6 +858,13 @@ export class AutoScheduleGenerator {
     period: string,
     startDate: string
   ): boolean {
+    // スケジュール調整要求による除外チェック
+    const excludedCheck = this.isExcludedSlot(week, day, period);
+    if (excludedCheck.excluded) {
+      console.log(`🚫 canPlaceForAllGroups: 除外により配置不可 - 第${week}週 ${day}曜${period}`);
+      return false;
+    }
+    
     for (const group of groups) {
       const slotKey = `${group.id}-${week}-${day}-${period}`;
       if (this.usedSlots.has(slotKey)) {
@@ -820,6 +887,13 @@ export class AutoScheduleGenerator {
     period: string,
     startDate: string
   ): boolean {
+    // スケジュール調整要求による除外チェック
+    const excludedCheck = this.isExcludedSlot(week, day, period);
+    if (excludedCheck.excluded) {
+      console.log(`🚫 canPlaceForSpecificGroups: 除外により配置不可 - 第${week}週 ${day}曜${period}`);
+      return false;
+    }
+    
     for (const group of groups) {
       const slotKey = `${group.id}-${week}-${day}-${period}`;
       if (this.usedSlots.has(slotKey)) {
@@ -983,7 +1057,7 @@ export class AutoScheduleGenerator {
     return true;
   }
 
-  // 既存のヘルパーメソッド（変更なし）
+  // 教師取得メソッド（競合許容モード対応）
   private getAvailableTeacher(subject: Subject, week: number, day: string, period: string): Teacher | null {
     for (const teacherId of subject.teacherIds) {
       const teacher = this.teachers.find(t => t.id === teacherId);
@@ -992,11 +1066,88 @@ export class AutoScheduleGenerator {
       const slotKey = `${week}-${day}-${period}`;
       const teacherSched = this.teacherSchedule.get(teacherId) || new Set();
       
-      if (!teacherSched.has(slotKey) && this.checkTeacherConstraints(teacher, day, period, week)) {
-        return teacher;
+      // 同一教師の重複は絶対に避ける（物理的に不可能）
+      if (teacherSched.has(slotKey)) {
+        continue;
+      }
+      
+      // 制約チェック（競合許容モードでは緩和）
+      if (this.allowConflicts) {
+        // 競合許容モードでは、確定とNGだけをチェック
+        if (this.checkCriticalConstraints(teacher, day, period, week)) {
+          return teacher;
+        }
+      } else {
+        // 通常モード
+        if (this.checkTeacherConstraints(teacher, day, period, week)) {
+          return teacher;
+        }
       }
     }
     return null;
+  }
+  
+  // 重要な制約のみをチェック（確定とNG）
+  private checkCriticalConstraints(teacher: Teacher, day: string, period: string, week: number): boolean {
+    if (!teacher.constraints) return true;
+    
+    const constraints = teacher.constraints;
+    const dayOfWeek = day as any;
+    const periodAsStr = period as any;
+    
+    // NG条件は絶対に守る
+    if (constraints.unavailable) {
+      // 終日NGチェック
+      if (constraints.unavailable.days?.includes(dayOfWeek) && 
+          constraints.unavailable.allDay) {
+        return false;
+      }
+      
+      // 特定時限NGチェック
+      if (constraints.unavailable.periods) {
+        if (Array.isArray(constraints.unavailable.periods)) {
+          if (constraints.unavailable.periods.includes(periodAsStr)) {
+            return false;
+          }
+        } else {
+          const dayPeriods = constraints.unavailable.periods[dayOfWeek];
+          if (dayPeriods && Array.isArray(dayPeriods) && dayPeriods.includes(periodAsStr)) {
+            return false;
+          }
+        }
+      }
+    }
+    
+    // 確定条件がある場合、それ以外の時間は使えない
+    if (constraints.confirmed) {
+      // 確定曜日がある場合
+      if (constraints.confirmed.days && Array.isArray(constraints.confirmed.days)) {
+        if (!constraints.confirmed.days.includes(dayOfWeek)) {
+          return false;
+        }
+      }
+      
+      // 確定時限がある場合
+      if (constraints.confirmed.periods) {
+        // periodsが配列の場合
+        if (Array.isArray(constraints.confirmed.periods)) {
+          if (!constraints.confirmed.periods.includes(periodAsStr)) {
+            return false;
+          }
+        }
+        // periodsがオブジェクトの場合（曜日別の時限指定）
+        else if (typeof constraints.confirmed.periods === 'object') {
+          const dayPeriods = (constraints.confirmed.periods as any)[dayOfWeek];
+          if (dayPeriods && Array.isArray(dayPeriods)) {
+            if (!dayPeriods.includes(periodAsStr)) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    
+    return true;
   }
 
   private checkTeacherConstraints(teacher: Teacher, day: string, period: string, week: number): boolean {
@@ -1037,12 +1188,28 @@ export class AutoScheduleGenerator {
       ? this.classrooms.filter(c => subject.availableClassroomIds.includes(c.id))
       : this.classrooms;
     
+    // 競合許容モードでは、教室の重複を許可（後で競合として検出）
+    if (this.allowConflicts && availableClassrooms.length > 0) {
+      // 優先教室がある場合はそれを使用
+      if (subject.availableClassroomIds.length > 0) {
+        return availableClassrooms[0];
+      }
+      // なければ最初の教室を使用
+      return this.classrooms[0];
+    }
+    
+    // 通常モード：教室の重複をチェック
     for (const classroom of availableClassrooms) {
       const slotKey = `${week}-${day}-${period}`;
       const roomSchedule = this.classroomSchedule.get(classroom.id) || new Set();
       if (!roomSchedule.has(slotKey)) {
         return classroom;
       }
+    }
+    
+    // 競合許容モードで教室が見つからない場合でも、何か返す
+    if (this.allowConflicts && this.classrooms.length > 0) {
+      return this.classrooms[0];
     }
     
     return null;
@@ -1096,6 +1263,30 @@ export class AutoScheduleGenerator {
     targetDate.setDate(start.getDate() + totalDays);
     
     return targetDate.toISOString().split('T')[0];
+  }
+
+  /**
+   * スケジュール調整要求で除外された時限かチェック
+   */
+  private isExcludedSlot(week: number, day: string, period: string): { excluded: boolean; reason?: string } {
+    if (!this.scheduleRequests || this.scheduleRequests.length === 0) {
+      return { excluded: false };
+    }
+    
+    for (const request of this.scheduleRequests) {
+      if (request.type === 'exclude' && 
+          request.week === week && 
+          request.dayOfWeek === day && 
+          request.period === period) {
+        console.log(`🚫 除外検出: 第${week}週 ${day}曜${period} - 理由: ${request.reason}`);
+        return { 
+          excluded: true, 
+          reason: request.reason || '管理者による時限除外'
+        };
+      }
+    }
+    
+    return { excluded: false };
   }
 
   private isHoliday(date: string): boolean {

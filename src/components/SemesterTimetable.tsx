@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { DndProvider, useDrag, useDrop } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { Calendar, CheckCircle, AlertCircle, Edit3, Trash2, Plus } from 'lucide-react';
-import type { Teacher, Subject, Classroom } from '../types';
+import type { Teacher, Subject, Classroom, ScheduleConflict, AdjustmentRequiredList } from '../types';
 import SemesterExportButtons from './SemesterExportButtons';
 
 interface SemesterEntry {
@@ -47,6 +47,8 @@ interface SemesterTimetableProps {
   startDate?: string;
   endDate?: string;
   holidays?: string[];
+  conflicts?: ScheduleConflict[];
+  adjustmentList?: AdjustmentRequiredList | null;
 }
 
 const DraggableEntry = ({ 
