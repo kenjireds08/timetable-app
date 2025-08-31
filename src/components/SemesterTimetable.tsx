@@ -409,6 +409,7 @@ const SemesterTimetable = ({
       if (subject?.comboSubjectId && semesterData) {
         const pairEntry = semesterData.groups[activeTab].schedule.find(item => 
           item.subjectId === subject.comboSubjectId &&
+          item.timeSlot && entry.timeSlot &&
           item.timeSlot.week === entry.timeSlot.week &&
           item.timeSlot.dayOfWeek === entry.timeSlot.dayOfWeek &&
           item.timeSlot.period === entry.timeSlot.period
@@ -471,6 +472,7 @@ const SemesterTimetable = ({
         if (subject?.comboSubjectId) {
           const pairEntry = groupData.schedule.find(item => 
             item.subjectId === subject.comboSubjectId &&
+            item.timeSlot && entry.timeSlot &&
             item.timeSlot.week === entry.timeSlot.week &&
             item.timeSlot.dayOfWeek === entry.timeSlot.dayOfWeek &&
             item.timeSlot.period === entry.timeSlot.period
@@ -733,6 +735,7 @@ const SemesterTimetable = ({
                         </div>
                         {days.map(day => {
                           const entries = currentGroup.schedule.filter(entry =>
+                            entry.timeSlot &&
                             entry.timeSlot.week === weekNumber &&
                             entry.timeSlot.dayOfWeek === day &&
                             entry.timeSlot.period === period.name
